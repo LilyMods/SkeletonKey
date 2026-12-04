@@ -11,6 +11,8 @@
 
 <p align="center"><b>This is a beta.</b> Expect rough edges, and please report what you find.</p>
 
+<p align="center"><img src="images/screenshot.webp" alt="Skeleton Key posing a guardsman, with the Animations, Keyframes and Skeleton Key panels open"></p>
+
 ## Install
 
 1. Install the [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8).
