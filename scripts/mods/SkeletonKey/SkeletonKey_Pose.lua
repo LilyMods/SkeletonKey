@@ -984,6 +984,7 @@ SkeletonKeyPoseView.update = function (self, dt, t, input_service)
 		local ok, typing = pcall(self._typing, self)
 
 		G.view_typing = ok and typing == true or nil
+		G.view_tucked = self._tucked == true or nil
 	end
 
 	if self._armed_at then
@@ -1582,7 +1583,7 @@ SkeletonKeyPoseView._world_click = function (self, input_service)
 
 		if self._gyro then
 			if left_held() then
-				G.SK.gyro_drag(lx, ly)
+				G.SK.gyro_drag(self:_gyro_cursor(lx, ly))
 			else
 				self._gyro = false
 				G.SK.gyro_release()
@@ -1598,6 +1599,7 @@ SkeletonKeyPoseView._world_click = function (self, input_service)
 
 			if what ~= nil and G.SK.gyro_grab(what, lx, ly) then
 				self._gyro = true
+				self._gyro_at = { x = lx, y = ly, lx = lx, ly = ly }
 				self._box = nil
 
 				return
@@ -1700,6 +1702,75 @@ SkeletonKeyPoseView._joints = function (self)
 	end
 end
 
+-- The cursor stops at the screen's edge but the mouse does not, so a drag
+-- pinned there reads the mouse itself, pushing outward only, and keeps going.
+SkeletonKeyPoseView._past_edge = function (self, at, size, raw)
+	if size and raw and ((at <= 2 and raw < 0) or (at >= size - 3 and raw > 0)) then
+		return raw
+	end
+
+	return 0
+end
+
+SkeletonKeyPoseView._mouse_raw = function (self)
+	local ok, x, y = pcall(function()
+		local raw = Mouse.axis(Mouse.axis_index("mouse"))
+
+		return raw.x, raw.y
+	end)
+
+	if ok then
+		return x, y
+	end
+end
+
+SkeletonKeyPoseView._drag_dx = function (self, drag, x)
+	local dx = x - drag.last_x
+	local scale = RESOLUTION_LOOKUP and RESOLUTION_LOOKUP.inverse_scale or 1
+
+	drag.last_x = x
+
+	if dx == 0 then
+		local raw = self:_mouse_raw()
+
+		dx = self:_past_edge(x / scale, RESOLUTION_LOOKUP and RESOLUTION_LOOKUP.width, raw) * scale
+
+		if dx ~= 0 and drag.moved ~= nil then
+			drag.moved = true
+		end
+	end
+
+	return dx
+end
+
+-- The gyro's arrows and rings follow a cursor that carries on past the edge.
+SkeletonKeyPoseView._gyro_cursor = function (self, lx, ly)
+	local at = self._gyro_at
+
+	if not at then
+		self._gyro_at = { x = lx, y = ly, lx = lx, ly = ly }
+
+		return lx, ly
+	end
+
+	local dx, dy = lx - at.lx, ly - at.ly
+	local rx, ry = self:_mouse_raw()
+
+	at.lx, at.ly = lx, ly
+
+	if dx == 0 then
+		dx = self:_past_edge(lx, RESOLUTION_LOOKUP and RESOLUTION_LOOKUP.width, rx)
+	end
+
+	if dy == 0 then
+		dy = self:_past_edge(ly, RESOLUTION_LOOKUP and RESOLUTION_LOOKUP.height, ry)
+	end
+
+	at.x, at.y = at.x + dx, at.y + dy
+
+	return at.x, at.y
+end
+
 SkeletonKeyPoseView._sliders = function (self, input_service)
 	local widgets = self._widgets_by_name
 	local pose = mod.pose_state()
@@ -1729,8 +1800,7 @@ SkeletonKeyPoseView._sliders = function (self, input_service)
 					hotspot.on_pressed = false
 					self._drag[a] = { last_x = x, at = pose.dial[name][a] }
 				else
-					drag.at = math.clamp(drag.at + (x - drag.last_x) * deg_per_unit, -RANGE, RANGE)
-					drag.last_x = x
+					drag.at = math.clamp(drag.at + self:_drag_dx(drag, x) * deg_per_unit, -RANGE, RANGE)
 					self:_set_axis(a, math.floor(drag.at + 0.5))
 				end
 			end
@@ -1877,8 +1947,7 @@ SkeletonKeyPoseView._object_bars = function (self, input_service)
 						drag.moved = true
 					end
 
-					drag.at = math.clamp(drag.at + (x - drag.last_x) * self.OBJ_STEP[r], -span, span)
-					drag.last_x = x
+					drag.at = math.clamp(drag.at + self:_drag_dx(drag, x) * self.OBJ_STEP[r], -span, span)
 
 					if drag.moved then
 						local v = r < 4 and math.floor(drag.at * 100 + 0.5) / 100 or math.floor(drag.at + 0.5)
@@ -1940,8 +2009,7 @@ SkeletonKeyPoseView._object_bars = function (self, input_service)
 							drag.moved = true
 						end
 
-						drag.at = math.clamp(drag.at + (x - drag.last_x) * per, 0.05, self.OBJ_SCALE_MOST)
-						drag.last_x = x
+						drag.at = math.clamp(drag.at + self:_drag_dx(drag, x) * per, 0.05, self.OBJ_SCALE_MOST)
 
 						if drag.moved then
 							self:_say(mod.sk_object("scale", math.floor(drag.at * 100 + 0.5) / 100), "obj")
@@ -3027,7 +3095,9 @@ SkeletonKeyPoseView._fill = function (self)
 		local at = (value + RANGE) / (RANGE * 2) * BAR_W
 
 		show(widget, joints)
-		widget.content.value = self:_edit_text("axis", a, tostring(value) .. "°")
+		local shown = G and G.SK.num(value) or tostring(value)
+
+		widget.content.value = self:_edit_text("axis", a, (shown == "-0" and "0" or shown) .. "°")
 		widget.style.knob.offset[1] = BAR_X + at - 7
 		widget.style.fill.offset[1] = BAR_X + math.min(at, BAR_W * 0.5)
 		widget.style.fill.size[1] = math.abs(at - BAR_W * 0.5)
@@ -3857,6 +3927,7 @@ SkeletonKeyPoseView.on_exit = function (self)
 
 	if GT then
 		GT.view_typing = nil
+		GT.view_tucked = nil
 	end
 
 	local G = rawget(_G, "__skeletonkey")

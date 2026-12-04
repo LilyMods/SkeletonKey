@@ -10,6 +10,11 @@ local widgets = {
 		keybind_type = "view_toggle",
 		view_name = "skeletonkey_pose_view",
 	},
+	{
+		setting_id = "camera_crosshair",
+		type = "checkbox",
+		default_value = true,
+	},
 }
 
 local okf, f = pcall(function()

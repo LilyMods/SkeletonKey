@@ -36,7 +36,9 @@ Press CHAT to type in chat, or run a /command, without closing the tool.
 
 Include Collision, in the bar at the top, makes hiding or moving a prop take its collision with it. It works in games you host.
 
-Mod Options has a Panel Layout choice: Two Panels, or Three Panels.
+Mod Options has a Panel Layout choice: Two Panels, or Three Panels. In Three Panels, WIDE stretches the bottom dock to show more keyframes.
+
+The camera hides the HUD while it's out. Crosshair With the Camera, in Mod Options, keeps the crosshair. Turn it off for clean screenshots.
 
 Your work is saved in `%APPDATA%\Fatshark\Darktide\SkeletonKey`, beside the game's own settings, so updating the mod never deletes saved work.
 

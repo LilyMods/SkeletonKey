@@ -11,6 +11,12 @@ return {
 	pose_key_description = {
 		en = "Click a person to pose them or a prop to move it.\nHold the right mouse button to fly the camera, and press Escape twice to close.",
 	},
+	camera_crosshair = {
+		en = "Crosshair With the Camera",
+	},
+	camera_crosshair_description = {
+		en = "The rest of the HUD hides while the camera is out.\nOn keeps the crosshair Add aims with while the panels are up.\nOff hides it too, for clean screenshots.",
+	},
 	panel_layout = {
 		en = "Panel Layout",
 	},

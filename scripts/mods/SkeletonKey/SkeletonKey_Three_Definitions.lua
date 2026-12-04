@@ -27,6 +27,7 @@ local KW = 550
 local SX = KW + PAD + 30
 local SW = DW - SX - PAD
 local KF_SLOTS = 8
+local KF_MAX = 18
 local KF_X = 40
 local KF_W = KW - 52
 local KF_Y = 52
@@ -36,6 +37,14 @@ local DPITCH = 34
 local GROWS = 3
 local CHAT_LINES = 8
 local DOCK_X = 24 + LW + 16 + CW + DW * 0.5 - 960
+
+-- WIDE stretches the dock left to the screen's edge and up, for keyframes.
+local WIDE_GROW = LW + 16
+local WIDE_RISE = 48
+local WIDE_KF_Y = 80 - WIDE_RISE
+local WIDE_KF_H = 120
+local TICKS = 64
+local MARKS = 24
 
 
 local GLASS = { 200, 22, 25, 30 }
@@ -187,9 +196,9 @@ for _, t in ipairs(TOOLS) do
 	button(t[1], t[2], t[3], t[4], t[5], 32, "sk3_strip", nil, 14)
 end
 
--- KEY and CHAT sit in a column at the dock's left end, outside its content.
-for i, t in ipairs({ { "sk3_key", "KEY" }, { "sk3_chat", "CHAT" } }) do
-	local h = (DH - 16 - 6) / 2
+-- KEY, CHAT and WIDE sit in a column at the dock's left end, outside its content.
+for i, t in ipairs({ { "sk3_key", "KEY" }, { "sk3_chat", "CHAT" }, { "sk3_wide", "WIDE" } }) do
+	local h = (DH - 16 - 12) / 3
 
 	button(t[1], t[2], -CW + 8, 8 + (i - 1) * (h + 6), CW - 16, h, "sk3_dock", nil, 14)
 	TOOLS[#TOOLS + 1] = { t[1], t[2] }
@@ -336,7 +345,7 @@ button("sk3_kclear", "Clear", 502, 10, KW + PAD - 502, 30, "sk3_dock", RED)
 button("sk3_kprev", "<", PAD, KF_Y, 22, KF_H, "sk3_dock")
 button("sk3_knext", ">", KW + PAD - 22, KF_Y, 22, KF_H, "sk3_dock")
 
-for k = 1, KF_SLOTS do
+for k = 1, KF_MAX do
 	widget_definitions["sk3_kf_" .. k] = UIWidget.create_definition({
 		{ pass_type = "hotspot", content_id = "hotspot", style_id = "hotspot", style = { size = { 60, KF_H }, offset = { KF_X, KF_Y, 6 } } },
 		rect("face", { 255, 52, 55, 60 }, { 60, KF_H }, { KF_X, KF_Y, 2 }),
@@ -345,7 +354,22 @@ for k = 1, KF_SLOTS do
 		rect("bottom", { 0, 230, 220, 195 }, { 60, 1 }, { KF_X, KF_Y + KF_H - 1, 4 }),
 		text("", "name", { 60, 20 }, { KF_X + 8, KF_Y + 10, 5 }, INK, 14),
 		text("", "hold", { 60, 18 }, { KF_X + 8, KF_Y + 32, 5 }, DIM, 12, "left", "machine_medium"),
+		rect("bar", { 0, 74, 78, 85 }, { 44, 6 }, { KF_X + 8, KF_Y + KF_H - 22, 4 }),
 	}, "sk3_dock")
+end
+
+do
+	local passes = { rect("line", LINE, { KF_W, 1 }, { KF_X, WIDE_KF_Y - 10, 2 }) }
+
+	for i = 1, TICKS do
+		passes[#passes + 1] = rect("tick" .. i, LINE, { 1, 5 }, { KF_X, WIDE_KF_Y - 15, 3 })
+	end
+
+	for i = 1, MARKS do
+		passes[#passes + 1] = text("", "mark" .. i, { 40, 14 }, { KF_X, WIDE_KF_Y - 30, 3 }, DIM, 11)
+	end
+
+	widget_definitions.sk3_ruler = UIWidget.create_definition(passes, "sk3_dock")
 end
 
 widget_definitions.sk3_kinfo = UIWidget.create_definition({
@@ -454,6 +478,7 @@ out.THREE = {
 	DH = DH,
 	ANIM_ROWS = ANIM_ROWS,
 	KF_SLOTS = KF_SLOTS,
+	KF_MAX = KF_MAX,
 	KF_X = KF_X,
 	KF_W = KF_W,
 	KF_Y = KF_Y,
@@ -463,6 +488,14 @@ out.THREE = {
 	LEFT_AT = { 24, 24 },
 	DOCK_AT = { DOCK_X, -24 },
 	CW = CW,
+	PAD = PAD,
+	KW = KW,
+	WIDE_GROW = WIDE_GROW,
+	WIDE_RISE = WIDE_RISE,
+	WIDE_KF_Y = WIDE_KF_Y,
+	WIDE_KF_H = WIDE_KF_H,
+	TICKS = TICKS,
+	MARKS = MARKS,
 	CHAT_LINES = CHAT_LINES,
 	GLASS_ALPHA = GLASS[1],
 }

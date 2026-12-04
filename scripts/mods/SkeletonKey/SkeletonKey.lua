@@ -12,7 +12,7 @@ end
 
 local SK = G.SK or {}
 G.SK = SK
-SK.VERSION = "0.5.0"
+SK.VERSION = "0.6.0"
 
 SK.now = function()
 	local ok, t = pcall(Application.time_since_launch)
@@ -404,6 +404,8 @@ SK.other_stand_down = function()
 end
 
 SK.fly_update = function(dt)
+	SK.holo_tick()
+
 	local ff = Managers.free_flight
 	if not ff or not G.fly_want then
 		return
@@ -1096,24 +1098,32 @@ SK.keybind_blocked = function(who, is_pressed)
 	return SK.windows_open() > 0
 end
 
+-- safe_call_nr runs every mod's events and safe hooks, so the gate is only
+-- swapped in while the keybind loop runs, never hooked for good.
 SK.guard_keybinds = function(dmf, hook)
+	local plain
+
+	local function gate(who, prefix, fn, ...)
+		if SK.keybind_blocked(who, (...)) then
+			return
+		end
+
+		return plain(who, prefix, fn, ...)
+	end
+
 	hook(dmf, "check_keybinds", function(func, ...)
+		plain = dmf.safe_call_nr
+		dmf.safe_call_nr = gate
 		SK.keys_in = true
 
 		local ok, err = pcall(func, ...)
 
 		SK.keys_in = false
+		dmf.safe_call_nr = plain
 
 		if not ok then
 			error(err, 0)
 		end
-	end)
-	hook(dmf, "safe_call_nr", function(func, who, prefix, fn, ...)
-		if SK.keybind_blocked(who, (...)) then
-			return
-		end
-
-		return func(who, prefix, fn, ...)
 	end)
 	hook(dmf, "keybind_toggle_view", function(func, who, view, data, can, pressed)
 		if SK.keybind_blocked(who, pressed) then
@@ -1230,8 +1240,9 @@ end
 --  Hidden HUD
 -- ───────────────────── ❀ ─────────────────────
 
-SK.HUD_HIDDEN = { "HudElementTeamPanelHandler", "HudElementWorldMarkers",
-	"HudElementInteraction", "HudElementNameplates" }
+-- Everything goes while the camera is out but the panel's own line, and the
+-- crosshair Add aims with while the panels are up and the option allows it.
+SK.HUD_KEPT = { HudElementSkeletonKey = true }
 
 SK.hud_hide_now = function(hud)
 	if not hud then
@@ -1240,7 +1251,7 @@ SK.hud_hide_now = function(hud)
 
 	if not G.fly_want then
 		if G.hud_hid then
-			G.hud_hid = nil
+			G.hud_hid, G.hud_cross = nil, nil
 			hud._current_group_name = nil
 			hud._refresh_retained = true
 		end
@@ -1254,13 +1265,54 @@ SK.hud_hide_now = function(hud)
 		return
 	end
 
-	for i = 1, #SK.HUD_HIDDEN do
-		if visible[SK.HUD_HIDDEN[i]] then
-			visible[SK.HUD_HIDDEN[i]] = false
+	local cross = G.view_tucked ~= true and mod:get("camera_crosshair") ~= false
+
+	if G.hud_cross ~= cross then
+		G.hud_cross = cross
+		hud._current_group_name = nil
+		hud._refresh_retained = true
+	end
+
+	for name, on in pairs(visible) do
+		if on and not SK.HUD_KEPT[name] and not (cross and name == "HudElementCrosshair") then
+			visible[name] = false
 			hud._refresh_retained = true
 			G.hud_hid = true
 		end
 	end
+end
+
+-- Teammates seen through walls are a second unit the game links to each one,
+-- hidden with the HUD and given back as the game would have it.
+SK.holo_tick = function()
+	local want = G.fly_want == true
+
+	if not want and not G.holo_hid then
+		return
+	end
+
+	local ok, sys = pcall(function()
+		return Managers.state.extension:system("hologram_system")
+	end)
+
+	for unit, ext in pairs(ok and sys and sys._unit_to_extension_map or {}) do
+		local holo = ext._hologram_unit
+
+		if holo and Unit.alive(holo) then
+			local show = not want
+
+			if show and Unit.alive(unit) then
+				local pv = ScriptUnit.has_extension(unit, "player_visibility_system")
+				local okv, seen = pcall(function() return pv:visible() end)
+
+				show = not pv or not okv or seen ~= false
+			end
+
+			Unit.set_unit_visibility(holo, show)
+		end
+	end
+
+	G.holo_hid = want or nil
 end
 
 -- ───────────────────── ❀ ─────────────────────
@@ -2767,14 +2819,40 @@ end
 --  Easing
 -- ───────────────────── ❀ ─────────────────────
 
-SK.pose_curve = function(u)
+-- A leg dialled by hand eases in and out. Playing back, the keys between are
+-- passed straight through, easing only out of the first and into the last.
+SK.pose_curve = function(u, shape)
 	if u <= 0 then return 0 end
 	if u >= 1 then return 1 end
+
+	if shape == "line" then
+		return u
+	elseif shape == "in" then
+		return u * u
+	elseif shape == "out" then
+		return 1 - (1 - u) * (1 - u)
+	end
 
 	return u * u * (3 - 2 * u)
 end
 
-SK.pose_leg = function(name, have, want, rate, now, span)
+SK.play_shape = function(play, n)
+	if not play then
+		return nil
+	end
+
+	if play.loop then
+		return (play.i <= 1 and not play.lapped) and "in" or "line"
+	end
+
+	if n < 2 then
+		return nil
+	end
+
+	return play.i <= 1 and "in" or (play.i >= n and "out" or "line")
+end
+
+SK.pose_leg = function(name, have, want, rate, now, span, shape)
 	local leg = pose.leg[name]
 
 	if leg and leg.to[1] == want[1] and leg.to[2] == want[2] and leg.to[3] == want[3] then
@@ -2792,6 +2870,7 @@ SK.pose_leg = function(name, have, want, rate, now, span)
 		to = { want[1], want[2], want[3] },
 		t0 = now,
 		span = span or far / math.max(1, rate),
+		shape = shape,
 	}
 	pose.leg[name] = leg
 
@@ -2804,7 +2883,7 @@ SK.blend_rest = function(name, t)
 	local to_p = pose.fixed and pose.fixed[name]
 
 	if play and play.from_base and play.t0 and play.span and play.span > 0 then
-		local u = SK.pose_curve((t - play.t0) / play.span)
+		local u = SK.pose_curve((t - play.t0) / play.span, play.shape)
 		local fr = play.from_base[name]
 		local fp = play.from_sits and play.from_sits[name]
 
@@ -2961,10 +3040,12 @@ SK.pose_tick = function(dt, t)
 			local frame = list[play.i]
 			if not frame and play.loop and #list > 0 then
 				play.i = 1
+				play.lapped = true
 				frame = list[1]
 			end
 			if frame then
 				play.from_base, play.from_sits, play.t0 = pose.rest, pose.fixed, play.due or t
+				play.shape = SK.play_shape(play, #list)
 				SK.pose_apply(frame)
 				play.span = frame.hold or 2
 				play.until_t = (play.due or t) + play.span
@@ -3007,8 +3088,8 @@ SK.pose_tick = function(dt, t)
 		local have = pose.have[name]
 		local b = pose.bone[name] or {}
 		pose.bone[name] = b
-		local leg = SK.pose_leg(name, have, want, pose.rate, t, play and play.span)
-		local along = SK.pose_curve(leg.span > 0 and (t - leg.t0) / leg.span or 1)
+		local leg = SK.pose_leg(name, have, want, pose.rate, t, play and play.span, play and play.shape)
+		local along = SK.pose_curve(leg.span > 0 and (t - leg.t0) / leg.span or 1, leg.shape)
 
 		for a = 1, 3 do
 			have[a] = leg.from[a] + (leg.to[a] - leg.from[a]) * along
@@ -3474,6 +3555,7 @@ mod.sk_keyframe = function(what, key, extra)
 		if #pose.frames == 0 then return "No keyframes to play yet. Save Pose adds one." end
 		SK.pose_apply(pose.frames[1])
 		pose.play = { i = 1, until_t = SK.now() + (pose.frames[1].hold or 2), loop = pose.loop }
+		pose.play.shape = SK.play_shape(pose.play, #pose.frames)
 		return "Playing " .. SK.count(#pose.frames, "keyframe") .. (pose.loop and " on a loop." or ".")
 	end
 	if what == "loop" then
@@ -7837,6 +7919,7 @@ SK.play_list = function(unit, list, rate, release, loop)
 	end
 	SK.pose_apply(list[1])
 	pose.play = { i = 1, until_t = SK.now() + (list[1].hold or 2), list = list, release = release, loop = loop }
+	pose.play.shape = SK.play_shape(pose.play, #list)
 	return string.format("Playing %s%s", SK.count(#list, "keyframe"), loop and " on a loop." or ".")
 end
 
@@ -7934,7 +8017,7 @@ local function frames_of(list)
 	return out
 end
 
-local function curve(u)
+local function curve(u, shape)
 	if u <= 0 then
 		return 0
 	end
@@ -7943,7 +8026,33 @@ local function curve(u)
 		return 1
 	end
 
+	if shape == "line" then
+		return u
+	elseif shape == "in" then
+		return u * u
+	elseif shape == "out" then
+		return 1 - (1 - u) * (1 - u)
+	end
+
 	return u * u * (3 - 2 * u)
+end
+
+local function shape_of(p)
+	local play = p.play
+
+	if not play then
+		return nil
+	end
+
+	if play.loop then
+		return (play.i <= 1 and not play.lapped) and "in" or "line"
+	end
+
+	if #p.frames < 2 then
+		return nil
+	end
+
+	return play.i <= 1 and "in" or (play.i >= #p.frames and "out" or "line")
 end
 
 local function turned(base, x, y, z)
@@ -7964,7 +8073,7 @@ local function turned(base, x, y, z)
 	return q
 end
 
-local function leg_of(p, name, have, want, span)
+local function leg_of(p, name, have, want, span, shape)
 	local leg = p.leg[name]
 
 	if leg and leg.to[1] == want[1] and leg.to[2] == want[2] and leg.to[3] == want[3] then
@@ -7982,6 +8091,7 @@ local function leg_of(p, name, have, want, span)
 		to = { want[1], want[2], want[3] },
 		t0 = p.clock,
 		span = span or far / math.max(1, p.rate),
+		shape = shape,
 	}
 	p.leg[name] = leg
 
@@ -7994,7 +8104,7 @@ local function blended(p, name)
 	local to_p = p.fixed and p.fixed[name]
 
 	if play and play.from_base and play.t0 and play.span and play.span > 0 then
-		local u = curve((p.clock - play.t0) / play.span)
+		local u = curve((p.clock - play.t0) / play.span, play.shape)
 		local fr = play.from_base[name]
 		local fp = play.from_sits and play.from_sits[name]
 
@@ -8227,11 +8337,13 @@ local function step(p, dt)
 
 			if not frame and play.loop then
 				play.i = 1
+				play.lapped = true
 				frame = p.frames[1]
 			end
 
 			if frame then
 				play.from_base, play.from_sits, play.t0 = p.rest, p.fixed, due
+				play.shape = shape_of(p)
 				apply(p, frame)
 				play.span = frame.hold
 				play.until_t = due + play.span
@@ -8254,8 +8366,8 @@ local function step(p, dt)
 
 		p.bone[name] = b
 
-		local leg = leg_of(p, name, have, want, play and play.span)
-		local along = curve(leg.span > 0 and (t - leg.t0) / leg.span or 1)
+		local leg = leg_of(p, name, have, want, play and play.span, play and play.shape)
+		local along = curve(leg.span > 0 and (t - leg.t0) / leg.span or 1, leg.shape)
 
 		for a = 1, 3 do
 			have[a] = leg.from[a] + (leg.to[a] - leg.from[a]) * along
@@ -8332,6 +8444,7 @@ function set.play(unit, loop)
 
 	apply(p, p.frames[1])
 	p.play = { i = 1, until_t = p.frames[1].hold, loop = loop and true or nil }
+	p.play.shape = shape_of(p)
 
 	return p
 end

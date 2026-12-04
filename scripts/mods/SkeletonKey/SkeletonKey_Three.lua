@@ -152,6 +152,7 @@ SkeletonKeyThreeView.init = function (self, settings, context)
 	self._itop3 = was.itop or 0
 	self._gtop3 = was.gtop or 0
 	self._job_want = was.job
+	self._t_wide = was.wide == true
 
 	do
 		local G2, SK2 = sk()
@@ -209,7 +210,7 @@ SkeletonKeyThreeView.on_exit = function (self)
 	if G then
 		G.three_at = { atop = self._atop, ktop = self._ktop, stop = self._stop, itop = self._itop3, gtop = self._gtop3,
 			job = self._job, filter = widgets.sk3_filter and widgets.sk3_filter.content.input_text or "",
-			name = widgets.sk3_name and widgets.sk3_name.content.input_text or "" }
+			name = widgets.sk3_name and widgets.sk3_name.content.input_text or "", wide = self._t_wide == true }
 	end
 
 	self:_three_chat_window(false)
@@ -447,6 +448,7 @@ SkeletonKeyThreeView._three_job = function (self)
 	if self._job ~= self._t_job_was then
 		self._t_job_was = self._job
 		self:_own_clamp("left")
+		self:_own_clamp("dock")
 	end
 
 	return self._job
@@ -468,7 +470,134 @@ SkeletonKeyThreeView._own_origin = function (self, which)
 		return L.LEFT_AT[1] + at[1], L.LEFT_AT[2] + at[2], L.LW, self._job == "person" and L.LH or L.GH
 	end
 
-	return (sw - L.DW) * 0.5 + L.DOCK_AT[1] + at[1], sh - L.DH + L.DOCK_AT[2] + at[2], L.DW, L.DH
+	local ox, oy = (sw - L.DW) * 0.5 + L.DOCK_AT[1] + at[1], sh - L.DH + L.DOCK_AT[2] + at[2]
+
+	if self:_three_wide() then
+		return ox - L.WIDE_GROW, oy - L.WIDE_RISE, L.DW + L.WIDE_GROW, L.DH + L.WIDE_RISE
+	end
+
+	return ox, oy, L.DW, L.DH
+end
+
+-- WIDE only stretches the dock while it shows keyframes.
+SkeletonKeyThreeView._three_wide = function (self)
+	return self._t_wide == true and self._job == "person"
+end
+
+-- How many bars fit, and where their row sits.
+SkeletonKeyThreeView._three_kf = function (self)
+	if self:_three_wide() then
+		local kx = L.KF_X - L.WIDE_GROW
+
+		return L.KF_MAX, kx, L.DW - L.PAD - 26 - kx, L.WIDE_KF_Y, L.WIDE_KF_H
+	end
+
+	return L.KF_SLOTS, L.KF_X, L.KF_W, L.KF_Y, L.KF_H
+end
+
+-- Every pass is moved from where its definition put it, so the narrow dock
+-- is exactly as it was. A one-high pass is an edge and rides the bottom.
+SkeletonKeyThreeView._three_move = function (self, name, how)
+	local w = self._widgets_by_name[name]
+
+	if not w then
+		return
+	end
+
+	self._t_home = self._t_home or {}
+
+	local home = self._t_home[name]
+
+	if not home then
+		home = {}
+
+		for id, st in pairs(w.style) do
+			if type(st) == "table" and st.offset and st.size then
+				home[id] = { st.offset[1], st.offset[2], st.size[1], st.size[2] }
+			end
+		end
+
+		self._t_home[name] = home
+	end
+
+	for id, h in pairs(home) do
+		local st = w.style[id]
+		local dx, dy, dw, dh = how(id, h)
+
+		dw, dh = dw or 0, dh or 0
+
+		if h[4] == 1 then
+			dy, dh = dy + dh, 0
+		end
+
+		st.offset[1], st.offset[2] = h[1] + dx, h[2] + dy
+		st.size[1], st.size[2] = h[3] + dw, h[4] + dh
+	end
+end
+
+SkeletonKeyThreeView._three_lay_dock = function (self, wide, person)
+	local key = (wide and "wide" or "narrow") .. (person and "" or " prop")
+
+	if self._t_laid == key then
+		return
+	end
+
+	self._t_laid = key
+
+	local E, H = wide and L.WIDE_GROW or 0, wide and L.WIDE_RISE or 0
+	local DH, PAD = L.DH, L.PAD
+	local right = wide and (L.DW - L.KW - PAD * 2) or 0
+	local row = wide and (L.WIDE_KF_Y - L.KF_Y) or 0
+	local info = wide and (L.WIDE_KF_Y + L.WIDE_KF_H - L.KF_Y - L.KF_H) or 0
+	local function by(dx, dy, dw, dh)
+		return function () return dx, dy, dw, dh end
+	end
+
+	self:_three_move("sk3_dock_plate", function (_, h)
+		if h[3] == L.DW + L.CW and h[4] == DH then
+			return -E, -H, E, H
+		elseif h[4] == DH - 24 then
+			return h[1] == 0 and -E or 0, -H, 0, H
+		end
+
+		return -E, -H
+	end)
+
+	-- Three to a column with WIDE, halves without it, as before.
+	local third = (DH - 28) / 3
+	local half = (DH - 22) / 2
+	local grow = wide and H / 3 or (person and 0 or half - third)
+
+	self:_three_move("sk3_key", by(-E, -H, 0, grow))
+	self:_three_move("sk3_chat", by(-E, -H + grow, 0, grow))
+	self:_three_move("sk3_wide", by(-E, -H + grow * 2, 0, grow))
+
+	for _, name in ipairs({ "sk3_save", "sk3_play", "sk3_loop", "sk3_kclear" }) do
+		self:_three_move(name, by(-E, -H))
+	end
+
+	self:_three_node("sk3_name_box", 166 - E, 10 - H)
+	self:_three_move("sk3_kprev", by(-E, row, 0, wide and L.WIDE_KF_H - L.KF_H or 0))
+	self:_three_move("sk3_knext", by(right, row, 0, wide and L.WIDE_KF_H - L.KF_H or 0))
+	self:_three_move("sk3_kupdate", by(-E, info))
+	self:_three_move("sk3_kdel", by(-E, info))
+	self:_three_move("sk3_kinfo", function (id)
+		if id == "hint" then
+			return right, info
+		end
+
+		return -E, (id == "label") and info or row
+	end)
+
+	-- Chat and the key sheet keep their size and sit in the middle.
+	for i = 1, L.CHAT_LINES do
+		self:_three_move("sk3_chat_line_" .. i, by(-E * 0.5, -H * 0.5))
+	end
+
+	self:_three_move("sk3_chat_ch", by(-E * 0.5, -H * 0.5))
+	self:_three_move("sk3_chat_send", by(-E * 0.5, -H * 0.5))
+	self:_three_node("sk3_chat_box", PAD + 156 - E * 0.5, DH - 42 - H * 0.5)
+	self:_three_node("sk3_sheet", -E * 0.5, -H * 0.5)
 end
 
 SkeletonKeyThreeView._own_drag = function (self, input_service, which, plate_name, band_w)
@@ -624,6 +753,11 @@ SkeletonKeyThreeView._three_buttons = function (self, input_service)
 
 	if self:_three_pressed(widgets.sk3_key) then
 		self._t_sheet = not self._t_sheet
+	end
+
+	if job == "person" and self:_three_pressed(widgets.sk3_wide) then
+		self._t_wide = not self._t_wide
+		self:_own_clamp("dock")
 	end
 
 	local notch = notch_of(input_service)
@@ -923,7 +1057,7 @@ end
 SkeletonKeyThreeView._three_window = function (self)
 	local pose = mod.pose_state()
 	local n = #(pose.frames or {})
-	local most = math.max(0, n - L.KF_SLOTS)
+	local most = math.max(0, n - self:_three_kf())
 
 	self._ktop = math.max(0, math.min(most, self._ktop or 0))
 
@@ -938,7 +1072,7 @@ SkeletonKeyThreeView._three_frames = function (self, notch)
 	if self:_three_pressed(widgets.sk3_save) then
 		self:_say(mod.sk_keyframe("save", typed_of(widgets.sk3_name)))
 		self._kf_sel = #pose.frames
-		self._ktop = math.max(0, #pose.frames - L.KF_SLOTS)
+		self._ktop = math.max(0, #pose.frames - self:_three_kf())
 	end
 
 	if self:_three_pressed(widgets.sk3_play) then
@@ -966,15 +1100,17 @@ SkeletonKeyThreeView._three_frames = function (self, notch)
 		end
 	end
 
+	local slots = self:_three_kf()
+
 	if self:_three_pressed(widgets.sk3_kprev) then
-		self._ktop = math.max(0, top - L.KF_SLOTS)
+		self._ktop = math.max(0, top - slots)
 	end
 
 	if self:_three_pressed(widgets.sk3_knext) then
-		self._ktop = math.min(most, top + L.KF_SLOTS)
+		self._ktop = math.min(most, top + slots)
 	end
 
-	for k = 1, L.KF_SLOTS do
+	for k = 1, slots do
 		local i = top + k
 		local frame = frames[i]
 		local block = widgets["sk3_kf_" .. k]
@@ -1384,6 +1520,10 @@ SkeletonKeyThreeView._three_fill = function (self)
 	local under = self._t_sheet_up == true
 	local dock_person = person and not chatting and not under
 	local dock_prop = prop and not chatting and not under
+	local wide = person and self:_three_wide()
+
+	self:_three_lay_dock(wide, job == "person")
+	show(widgets.sk3_wide, person)
 
 	for _, name in ipairs({ "sk3_anim_plate", "sk3_filter", "sk3_rest", "sk3_clip" }) do
 		show(widgets[name], person)
@@ -1392,6 +1532,8 @@ SkeletonKeyThreeView._three_fill = function (self)
 	for _, name in ipairs({ "sk3_save", "sk3_play", "sk3_loop", "sk3_kclear", "sk3_name", "sk3_setsave" }) do
 		show(widgets[name], dock_person)
 	end
+
+	show(widgets.sk3_setsave, dock_person and not wide)
 
 	for _, name in ipairs({ "sk3_get_plate", "sk3_path", "sk3_spawn", "sk3_get_hint" }) do
 		show(widgets[name], prop)
@@ -1402,7 +1544,7 @@ SkeletonKeyThreeView._three_fill = function (self)
 	end
 
 	show(widgets.sk3_dock_plate, person or prop)
-	widgets.sk3_dock_plate.style.split.color[1] = chatting and 0 or 255
+	widgets.sk3_dock_plate.style.split.color[1] = (chatting or wide) and 0 or 255
 	self:_three_fill_chat(chatting and not under)
 
 	for _, name in ipairs({ "sk3_filter", "sk3_name" }) do
@@ -1434,7 +1576,7 @@ SkeletonKeyThreeView._three_fill = function (self)
 	if chatting then
 		dock.left, dock.right, dock.sub = "", "", ""
 	elseif person then
-		dock.left, dock.right, dock.sub = "Keyframes", "Sets", ""
+		dock.left, dock.right, dock.sub = "Keyframes", wide and "" or "Sets", ""
 	elseif prop then
 		local kept = SK and SK.keep_list() or {}
 
@@ -1449,7 +1591,7 @@ SkeletonKeyThreeView._three_fill = function (self)
 
 	self:_three_fill_anims(person, pose)
 	self:_three_fill_frames(dock_person, pose)
-	self:_three_fill_sets(dock_person, SK)
+	self:_three_fill_sets(dock_person and not wide, SK)
 	self:_three_fill_items(dock_prop, G, SK)
 	self:_three_fill_groups(dock_prop, SK)
 end
@@ -1541,6 +1683,12 @@ SkeletonKeyThreeView._three_fill_strip = function (self, away)
 	lit(widgets.sk3_phys, SK ~= nil and SK.phys ~= nil and SK.phys.wanted() == true)
 	lit(widgets.sk3_chat, self._t_chat == true)
 	lit(widgets.sk3_key, self._t_sheet == true)
+	lit(widgets.sk3_wide, self._t_wide == true)
+
+	if widgets.sk3_wide then
+		widgets.sk3_wide.content.label = self._t_wide and "SHRINK" or "WIDE"
+		widgets.sk3_wide.style.label.font_size = self._t_wide and 12 or 14
+	end
 	lit(widgets.sk3_hide, false)
 	lit(widgets.sk3_unhide, false)
 	self:_dim(widgets.sk3_hide, "sk3_hide", not (okh and holding_any), "Click something first, then Hide.")
@@ -1619,9 +1767,12 @@ SkeletonKeyThreeView._three_fill_frames = function (self, person, pose)
 	local widgets = self._widgets_by_name
 	local _, SK = sk()
 	local frames, top, most = self:_three_window()
-	local n = math.min(L.KF_SLOTS, #frames - top)
+	local slots, kx, kw, ky, kh = self:_three_kf()
+	local wide = self:_three_wide()
+	local n = math.max(0, math.min(slots, #frames - top))
 	local gap = 3
-	local room = L.KF_W - gap * math.max(0, n - 1)
+	local room = kw - gap * math.max(0, n - 1)
+	local spans = {}
 	local least = 56
 	local total = 0
 
@@ -1629,14 +1780,14 @@ SkeletonKeyThreeView._three_fill_frames = function (self, person, pose)
 		total = total + math.max(0.05, frames[top + k].hold or 2)
 	end
 
-	local x = L.KF_X
+	local x = kx
 	local sel = self._kf_sel and frames[self._kf_sel] and self._kf_sel or nil
 
 	if not frames[self._kf_sel or 0] then
 		self._kf_sel = nil
 	end
 
-	for k = 1, L.KF_SLOTS do
+	for k = 1, L.KF_MAX do
 		local i = top + k
 		local frame = frames[i]
 		local block = widgets["sk3_kf_" .. k]
@@ -1658,9 +1809,24 @@ SkeletonKeyThreeView._three_fill_frames = function (self, person, pose)
 				end
 			end
 
+			for _, id in ipairs({ "hotspot", "face", "start" }) do
+				if st[id] then
+					st[id].offset[2], st[id].size[2] = ky, kh
+				end
+			end
+
+			st.top.offset[2], st.bottom.offset[2] = ky, ky + kh - 1
 			st.start.offset[1] = x
-			st.name.offset[1], st.name.size[1] = x + 8, w - 12
-			st.hold.offset[1], st.hold.size[1] = x + 8, w - 12
+			st.name.offset[1], st.name.offset[2], st.name.size[1] = x + 8, ky + 10, w - 12
+			st.hold.offset[1], st.hold.offset[2], st.hold.size[1] = x + 8, ky + 32, w - 12
+
+			if st.bar then
+				st.bar.offset[1], st.bar.offset[2], st.bar.size[1] = x + 8, ky + kh - 22, math.max(4, w - 16)
+				st.bar.color[1] = wide and 255 or 0
+				paint(st.bar.color, picked and 230 or 74, picked and 220 or 78, picked and 195 or 85)
+			end
+
+			spans[#spans + 1] = { x, w, hold }
 			st.top.color[1], st.bottom.color[1] = picked and 255 or 0, picked and 255 or 0
 			paint(st.face.color, picked and 82 or (now and 70 or 52), picked and 80 or (now and 66 or 55), picked and 72 or (now and 52 or 60))
 			block.content.name = self:_fit_to(block, "name", frame.name or ("frame " .. i), 20)
@@ -1669,6 +1835,13 @@ SkeletonKeyThreeView._three_fill_frames = function (self, person, pose)
 		end
 	end
 
+	local before = 0
+
+	for i = 1, top do
+		before = before + math.max(0.05, frames[i].hold or 2)
+	end
+
+	self:_three_fill_ruler(person and wide and n > 0, spans, before, ky)
 	show(widgets.sk3_kprev, person and top > 0)
 	show(widgets.sk3_knext, person and top < most)
 
@@ -1694,6 +1867,83 @@ SkeletonKeyThreeView._three_fill_frames = function (self, person, pose)
 		widgets.sk3_kclear.content.label = self._ask.clear and "Confirm" or "Clear"
 		self:_dim(widgets.sk3_play, "sk3_play", #frames == 0, "No keyframes to play yet.")
 		self:_dim(widgets.sk3_kclear, "sk3_kclear", #frames == 0, "No keyframes to clear.")
+	end
+end
+
+-- Seconds of play across the bars shown, counted from the first keyframe, a
+-- tick inside whichever bar holds that moment.
+SkeletonKeyThreeView._three_fill_ruler = function (self, on, spans, before, ky)
+	local ruler = self._widgets_by_name.sk3_ruler
+
+	show(ruler, on)
+
+	if not (ruler and on) then
+		return
+	end
+
+	local st = ruler.style
+	local total = 0
+
+	for _, s in ipairs(spans) do
+		total = total + s[3]
+	end
+
+	local step = 10
+
+	for _, try in ipairs({ 0.5, 1, 2, 5 }) do
+		if total / try <= L.TICKS - 1 then
+			step = try
+
+			break
+		end
+	end
+
+	local last = spans[#spans]
+
+	st.line.offset[1], st.line.offset[2] = spans[1][1], ky - 10
+	st.line.size[1] = last[1] + last[2] - spans[1][1]
+
+	local tick, mark, said = 0, 0, -1000
+	local start = before
+
+	for _, s in ipairs(spans) do
+		local x, w, hold = s[1], s[2], s[3]
+		local g = math.ceil(start / step - 1e-6) * step
+
+		while g < start + hold - 1e-6 and tick < L.TICKS do
+			local px = x + (g - start) / hold * w
+			local whole = step >= 1 or math.abs(g - math.floor(g + 0.5)) < 1e-6
+
+			tick = tick + 1
+
+			local t = st["tick" .. tick]
+
+			t.offset[1], t.offset[2] = px, ky - (whole and 20 or 15)
+			t.size[2] = whole and 10 or 5
+			t.color[1] = 255
+
+			if whole and px - said >= 34 and mark < L.MARKS then
+				mark = mark + 1
+				said = px
+
+				local m = st["mark" .. mark]
+
+				m.offset[1], m.offset[2] = px + 3, ky - 32
+				ruler.content["mark" .. mark] = string.format("%ds", math.floor(g + 0.5))
+			end
+
+			g = g + step
+		end
+
+		start = start + hold
+	end
+
+	for i = tick + 1, L.TICKS do
+		st["tick" .. i].color[1] = 0
+	end
+
+	for i = mark + 1, L.MARKS do
+		ruler.content["mark" .. i] = ""
 	end
 end
 
